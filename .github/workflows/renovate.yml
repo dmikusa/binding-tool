@@ -36,7 +36,7 @@ jobs:
           permission-vulnerability-alerts: read
           permission-workflows: write
 
-      - uses: renovatebot/github-action@1c0cf989c02653fba0efe7ca5772338860ca71dc # v46.3.12
+      - uses: renovatebot/github-action@acdd6bda8b035c99ce59d5675816af2aa65a1774 # v46.3.14
         with:
           configurationFile: renovate.json
           token: ${{ steps.app-token.outputs.token }}
