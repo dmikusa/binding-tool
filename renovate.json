@@ -26,6 +26,11 @@
     },
     {
       "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["digest"],
       "dependencyDashboardApproval": true,
       "minimumReleaseAgeBehaviour": "timestamp-optional"
