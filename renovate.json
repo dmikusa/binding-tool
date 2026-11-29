@@ -3,7 +3,9 @@
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "minimumReleaseAge": "7 days",
   "labels": ["dependencies"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "enabledManagers": ["cargo", "github-actions"],
   "ignorePaths": [".github/workflows/release.yml"],
   "packageRules": [
