@@ -6,17 +6,7 @@
   "dependencyDashboard": {
     "enabled": true
   },
-  "enabledManagers": ["cargo", "github-actions", "custom.regex"],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "fileMatch": ["^\\.github/workflows/.*\\.ya?ml$"],
-      "matchStrings": ["toolchain:\\s*(?<currentValue>1\\.\\d+\\.\\d+)"],
-      "datasourceTemplate": "github-tags",
-      "depNameTemplate": "rust-lang/rust",
-      "versioningTemplate": "semver"
-    }
-  ],
+  "enabledManagers": ["cargo", "github-actions"],
   "ignorePaths": [".github/workflows/release.yml"],
   "packageRules": [
     {
@@ -48,7 +38,9 @@
     {
       "matchManagers": ["github-actions"],
       "matchPackageNames": ["dtolnay/rust-toolchain"],
-      "enabled": false
+      "matchUpdateTypes": ["digest"],
+      "dependencyDashboardApproval": false,
+      "automerge": false
     }
   ]
 }
