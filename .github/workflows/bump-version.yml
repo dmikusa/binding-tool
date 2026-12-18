@@ -84,60 +84,19 @@ jobs:
         run: cargo update -p binding_tool
 
       - name: Create pull request
+        id: create-pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          sign-commits: true
+          commit-message: "chore: bump version to ${{ inputs.version }}"
+          title: "chore: bump version to ${{ inputs.version }}"
+          body: "Version bump triggered manually."
+          branch: "bump-version-${{ inputs.version }}"
+          labels: dependencies
+
+      - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          VERSION: ${{ inputs.version }}
-          REPO: ${{ github.repository }}
-        run: |
-          BRANCH="bump-version-${VERSION}"
-          BASE_OID=$(git rev-parse HEAD)
-
-          gh api --method POST "repos/${REPO}/git/refs" \
-            -f "ref=refs/heads/${BRANCH}" \
-            -f "sha=${BASE_OID}" > /dev/null
-
-          payload="$(mktemp)"
-          jq -n \
-            --arg repo "$REPO" \
-            --arg branch "$BRANCH" \
-            --arg oid "$BASE_OID" \
-            --arg headline "chore: bump version to ${VERSION}" \
-            --arg cargo_toml "$(base64 -w0 Cargo.toml)" \
-            --arg cargo_lock "$(base64 -w0 Cargo.lock)" \
-            '{
-              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
-              variables: {
-                input: {
-                  branch: {
-                    repositoryNameWithOwner: $repo,
-                    branchName: $branch
-                  },
-                  expectedHeadOid: $oid,
-                  message: {
-                    headline: $headline
-                  },
-                  fileChanges: {
-                    additions: [
-                      { path: "Cargo.toml", contents: $cargo_toml },
-                      { path: "Cargo.lock", contents: $cargo_lock }
-                    ]
-                  }
-                }
-              }
-            }' > "$payload"
-
-          # createCommitOnBranch creates a GitHub-signed commit, which the
-          # required_signatures ruleset requires.
-          COMMIT_OID=$(gh api graphql --input "$payload" --jq '.data.createCommitOnBranch.commit.oid')
-          rm -f "$payload"
-          if [ -z "$COMMIT_OID" ]; then
-            echo "Error: failed to create signed commit"
-            exit 1
-          fi
-          echo "Created signed commit ${COMMIT_OID}"
-
-          PR_URL=$(gh pr create \
-            --title "chore: bump version to ${VERSION}" \
-            --body "Version bump triggered manually." \
-            --label dependencies)
-          gh pr merge --auto --squash "$PR_URL"
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+        run: gh pr merge --auto --squash "$PR_NUMBER"
