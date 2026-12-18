@@ -1,0 +1,51 @@
+name: Publish Homebrew formula
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-homebrew-formula:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.event.release.tag_name }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+          repository: "dmikusa/homebrew-tap"
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Download formula asset
+        run: |
+          mkdir -p downloaded
+          gh release download "$TAG" --repo "$REPO" --pattern '*.rb' --dir downloaded
+      # This is extra complex because you can make your Formula name not match your app name
+      # so we need to find releases with a *.rb file, and publish with that filename.
+      - name: Commit formula files
+        run: |
+          git config --global user.name "axo bot"
+          git config --global user.email "admin+bot@axo.dev"
+          VERSION="${TAG#v}"
+
+          for file in downloaded/*.rb; do
+            [ -e "$file" ] || continue
+            filename=$(basename "$file")
+            name="${filename%.rb}"
+
+            cp "$file" "Formula/${filename}"
+
+            export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+            brew update
+            # We avoid reformatting user-provided data such as the app description and homepage.
+            brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
+
+            git add "Formula/${filename}"
+            git commit -m "${name} ${VERSION}"
+          done
+          git push

@@ -1,0 +1,114 @@
+name: Bump version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version (e.g. 1.24.0)
+        required: true
+        type: string
+
+# The default GITHUB_TOKEN cannot be used for this job. It is refused by the
+# repository's "Allow GitHub Actions to create and approve pull requests"
+# setting. A short-lived GitHub App installation token is used instead, so the
+# bump PR is created and merged as the bot.
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No `token:` on purpose. Checkout falls back to the job's read-only
+          # GITHUB_TOKEN, so the app token is never written to disk as a git
+          # credential. The push is authenticated by `gh auth setup-git` below.
+          persist-credentials: false
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: dmikusa
+          repositories: binding-tool
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Configure git credentials
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        # Records a credential helper in the runner's global git config. The
+        # token is not written anywhere: the helper reads GH_TOKEN from the
+        # environment when git asks it to authenticate.
+        run: gh auth setup-git
+
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: version '$VERSION' does not match semver (X.Y.Z)"
+            exit 1
+          fi
+
+          CURRENT=$(grep '^version' Cargo.toml | head -1 | sed 's/.*= *"//; s/".*//')
+          IFS=. read -r CURRENT_MAJOR CURRENT_MINOR CURRENT_PATCH <<< "$CURRENT"
+          IFS=. read -r NEW_MAJOR NEW_MINOR NEW_PATCH <<< "$VERSION"
+          CURRENT_NUM=$((10#$CURRENT_MAJOR * 1000000 + 10#$CURRENT_MINOR * 1000 + 10#$CURRENT_PATCH))
+          NEW_NUM=$((10#$NEW_MAJOR * 1000000 + 10#$NEW_MINOR * 1000 + 10#$NEW_PATCH))
+
+          if [ "$NEW_NUM" -le "$CURRENT_NUM" ]; then
+            echo "Error: new version '$VERSION' must be greater than current version '$CURRENT'"
+            exit 1
+          fi
+
+          echo "Valid: ${CURRENT} → ${VERSION}"
+
+      - name: Bump version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Only rewrite the [package] version, not dependency version lines.
+          awk -v version="$VERSION" '
+            /^\[/ { section = $0 }
+            !done && section == "[package]" && /^version = "/ {
+              print "version = \"" version "\""
+              done = 1
+              next
+            }
+            { print }
+          ' Cargo.toml > Cargo.toml.tmp
+          mv Cargo.toml.tmp Cargo.toml
+          echo "Bumped to ${VERSION}"
+
+      - name: Update Cargo.lock
+        # Sync only the root package's entry. `cargo generate-lockfile`
+        # re-resolves the whole dependency graph instead of honouring the
+        # existing pins, which sweeps every pending upgrade into the version
+        # bump commit and skips the release-age policy in renovate.json.
+        run: cargo update -p binding_tool
+
+      - name: Create pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          BRANCH="bump-version-${VERSION}"
+          # Author the commit as the app's bot user, so the commit, the pull
+          # request and the merge all show the same identity.
+          AUTHOR_ID=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${AUTHOR_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add Cargo.toml Cargo.lock
+          git commit -m "chore: bump version to ${VERSION}"
+          git push origin "$BRANCH"
+          PR_URL=$(gh pr create \
+            --title "chore: bump version to ${VERSION}" \
+            --body "Version bump triggered manually." \
+            --label dependencies)
+          gh pr merge --auto --squash "$PR_URL"

@@ -98,4 +98,6 @@ jobs:
         with:
           inputs: |
             .github/workflows/tests.yml
+            .github/workflows/bump-version.yml
+            .github/workflows/publish-homebrew.yml
             .github/workflows/renovate.yml
