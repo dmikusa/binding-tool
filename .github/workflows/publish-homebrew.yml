@@ -10,7 +10,7 @@ permissions:
 jobs:
   publish-homebrew-formula:
     if: ${{ !github.event.release.prerelease }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.event.release.tag_name }}
