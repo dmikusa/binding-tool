@@ -7,6 +7,10 @@
     "enabled": true
   },
   "enabledManagers": ["cargo", "github-actions"],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* * * * 1"]
+  },
   "ignorePaths": [".github/workflows/release.yml"],
   "packageRules": [
     {
@@ -44,6 +48,16 @@
       "automerge": false,
       "prBodyNotes": [
         "> [!WARNING]\n> **No cooldown period.** Digest updates for `dtolnay/rust-toolchain` bypass `minimumReleaseAge`, so review the upstream action changes before merging."
+      ]
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "groupName": "Lock file maintenance",
+      "automerge": false,
+      "minimumReleaseAge": "0 days",
+      "prBodyNotes": [
+        "> [!WARNING]\n> **No cooldown period.** Renovate cannot enforce `minimumReleaseAge` for lock file maintenance updates, so review the changed lock entries before merging."
       ]
     }
   ]
