@@ -3,17 +3,23 @@ name: Publish Homebrew formula
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (e.g. v1.24.0)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   publish-homebrew-formula:
-    if: ${{ !github.event.release.prerelease }}
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
     runs-on: ubuntu-26.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
       REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,6 +27,7 @@ jobs:
           persist-credentials: true
           repository: "dmikusa/homebrew-tap"
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          fetch-depth: 0
       - name: Download formula asset
         run: |
           mkdir -p downloaded
@@ -48,4 +55,18 @@ jobs:
             git add "Formula/${filename}"
             git commit -m "${name} ${VERSION}"
           done
-          git push
+
+          pushed=false
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main
+            if git push origin HEAD:main; then
+              pushed=true
+              break
+            fi
+            sleep $((attempt * 2))
+          done
+          if [ "${pushed}" != "true" ]; then
+            echo "::error::Failed to push formula after 3 attempts"
+            exit 1
+          fi
