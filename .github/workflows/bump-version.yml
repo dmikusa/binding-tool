@@ -23,7 +23,7 @@ jobs:
         with:
           # No `token:` on purpose. Checkout falls back to the job's read-only
           # GITHUB_TOKEN, so the app token is never written to disk as a git
-          # credential. The push is authenticated by `gh auth setup-git` below.
+          # credential.
           persist-credentials: false
 
       - name: Create GitHub App token
@@ -36,14 +36,6 @@ jobs:
           repositories: binding-tool
           permission-contents: write
           permission-pull-requests: write
-
-      - name: Configure git credentials
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        # Records a credential helper in the runner's global git config. The
-        # token is not written anywhere: the helper reads GH_TOKEN from the
-        # environment when git asks it to authenticate.
-        run: gh auth setup-git
 
       - name: Validate version
         env:
@@ -94,19 +86,56 @@ jobs:
       - name: Create pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
         run: |
           BRANCH="bump-version-${VERSION}"
-          # Author the commit as the app's bot user, so the commit, the pull
-          # request and the merge all show the same identity.
-          AUTHOR_ID=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${AUTHOR_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          git add Cargo.toml Cargo.lock
-          git commit -m "chore: bump version to ${VERSION}"
-          git push origin "$BRANCH"
+          BASE_OID=$(git rev-parse HEAD)
+
+          gh api --method POST "repos/${REPO}/git/refs" \
+            -f "ref=refs/heads/${BRANCH}" \
+            -f "sha=${BASE_OID}" > /dev/null
+
+          payload="$(mktemp)"
+          jq -n \
+            --arg repo "$REPO" \
+            --arg branch "$BRANCH" \
+            --arg oid "$BASE_OID" \
+            --arg headline "chore: bump version to ${VERSION}" \
+            --arg cargo_toml "$(base64 -w0 Cargo.toml)" \
+            --arg cargo_lock "$(base64 -w0 Cargo.lock)" \
+            '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
+              variables: {
+                input: {
+                  branch: {
+                    repositoryNameWithOwner: $repo,
+                    branchName: $branch
+                  },
+                  expectedHeadOid: $oid,
+                  message: {
+                    headline: $headline
+                  },
+                  fileChanges: {
+                    additions: [
+                      { path: "Cargo.toml", contents: $cargo_toml },
+                      { path: "Cargo.lock", contents: $cargo_lock }
+                    ]
+                  }
+                }
+              }
+            }' > "$payload"
+
+          # createCommitOnBranch creates a GitHub-signed commit, which the
+          # required_signatures ruleset requires.
+          COMMIT_OID=$(gh api graphql --input "$payload" --jq '.data.createCommitOnBranch.commit.oid')
+          rm -f "$payload"
+          if [ -z "$COMMIT_OID" ]; then
+            echo "Error: failed to create signed commit"
+            exit 1
+          fi
+          echo "Created signed commit ${COMMIT_OID}"
+
           PR_URL=$(gh pr create \
             --title "chore: bump version to ${VERSION}" \
             --body "Version bump triggered manually." \
