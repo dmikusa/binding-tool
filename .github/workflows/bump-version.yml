@@ -23,7 +23,7 @@ jobs:
         with:
           # No `token:` on purpose. Checkout falls back to the job's read-only
           # GITHUB_TOKEN, so the app token is never written to disk as a git
-          # credential. The push is authenticated by `gh auth setup-git` below.
+          # credential.
           persist-credentials: false
 
       - name: Create GitHub App token
@@ -36,14 +36,6 @@ jobs:
           repositories: binding-tool
           permission-contents: write
           permission-pull-requests: write
-
-      - name: Configure git credentials
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        # Records a credential helper in the runner's global git config. The
-        # token is not written anywhere: the helper reads GH_TOKEN from the
-        # environment when git asks it to authenticate.
-        run: gh auth setup-git
 
       - name: Validate version
         env:
@@ -92,23 +84,19 @@ jobs:
         run: cargo update -p binding_tool
 
       - name: Create pull request
+        id: create-pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          sign-commits: true
+          commit-message: "chore: bump version to ${{ inputs.version }}"
+          title: "chore: bump version to ${{ inputs.version }}"
+          body: "Version bump triggered manually."
+          branch: "bump-version-${{ inputs.version }}"
+          labels: dependencies
+
+      - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          BRANCH="bump-version-${VERSION}"
-          # Author the commit as the app's bot user, so the commit, the pull
-          # request and the merge all show the same identity.
-          AUTHOR_ID=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${AUTHOR_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          git add Cargo.toml Cargo.lock
-          git commit -m "chore: bump version to ${VERSION}"
-          git push origin "$BRANCH"
-          PR_URL=$(gh pr create \
-            --title "chore: bump version to ${VERSION}" \
-            --body "Version bump triggered manually." \
-            --label dependencies)
-          gh pr merge --auto --squash "$PR_URL"
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+        run: gh pr merge --auto --squash "$PR_NUMBER"
