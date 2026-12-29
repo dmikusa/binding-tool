@@ -14,6 +14,20 @@
 
 use clap::{Arg, ArgAction, ArgGroup, Command, command};
 use std::ffi::OsString;
+use url::Url;
+
+fn container_binding_root(root: &str) -> Result<Url, &'static str> {
+    if !root.starts_with('/') || root.contains('\\') || root.split('/').any(|part| part == "..") {
+        return Err("expected an absolute container path without '..' components");
+    }
+
+    // The mount is a Unix path even when bt runs on Windows.
+    let mut url = Url::parse("file:///").unwrap();
+    url.path_segments_mut()
+        .unwrap()
+        .extend(root.split('/').filter(|part| !part.is_empty()));
+    Ok(url)
+}
 
 pub struct Parser {
     app: Command,
@@ -259,6 +273,14 @@ impl Parser {
                 Command::new("dependency-mapping")
                     .alias("dm")
                     .arg(&force)
+                    .arg(
+                        Arg::new("CONTAINER_BINDING_ROOT")
+                            .long("container-binding-root")
+                            .value_name("path")
+                            .default_value("/bindings")
+                            .value_parser(container_binding_root)
+                            .help("where the bindings directory is mounted inside the container"),
+                    )
                     .arg(
                         Arg::new("NAME")
                             .short('n')
