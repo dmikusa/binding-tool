@@ -77,6 +77,12 @@ You may configure the following client download settings. These impact how the c
 3. You may download from a specific version of a buildpack using `bt dm -b paketo-buildpacks/syft@v1.24.1`.
 4. If you have the `buildpack.toml` file locally, you can `bt dm -t path/to/buildpack.toml` and it will download all dependencies from that file and create dependency mappings for them.
 
+If you mount the bindings directory at `/platform/bindings` in the container, run
+`bt dm -t path/to/buildpack.toml --container-binding-root /platform/bindings`.
+This writes URLs such as `file:///platform/bindings/dependency-mapping/binaries/example.tar.gz`.
+The host directory is still set by `SERVICE_BINDING_ROOT`. The default container path is `/bindings`,
+which is also the path used by `bt args` and the shell wrappers.
+
 ### Creating CA Certificate Bindings
 
 1. Create a ca-certificate binding: `bt ca-certs -c "VMware Root.pem=@$HOME/VMware Root.pem"`.

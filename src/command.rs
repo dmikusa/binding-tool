@@ -19,6 +19,7 @@ use std::{env, fs, path, str};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use url::Url;
 
 use crate::{args, deps};
 
@@ -426,6 +427,7 @@ impl CommandHandler for DependencyMappingCommandHandler {
 
         let buildpack = args.get_one::<String>("BUILDPACK");
         let toml_file = args.get_one::<String>("TOML");
+        let container_root = args.get_one::<Url>("CONTAINER_BINDING_ROOT").unwrap();
 
         let bindings_home = service_binding_root();
         let binding_name = args
@@ -461,14 +463,14 @@ impl CommandHandler for DependencyMappingCommandHandler {
         let deps_args: Vec<String> = deps
             .iter()
             .filter_map(|d| {
-                if let Ok(filename) = d.filename() {
-                    Some(format!(
-                        "{}=file:///bindings/{}/binaries/{}",
-                        d.sha256, binding_name, filename
-                    ))
-                } else {
-                    None
-                }
+                let filename = d.filename().ok()?;
+                let mut url = container_root.clone();
+                url.path_segments_mut()
+                    .unwrap()
+                    .extend(binding_name.split('/'))
+                    .push("binaries")
+                    .push(&filename);
+                Some(format!("{}={url}", d.sha256))
             })
             .collect();
         btp.add_bindings(deps_args.iter().map(|s| &s[..]))
@@ -945,6 +947,69 @@ mod tests {
             tb.string().unwrap().trim_end(),
             include_str!("scripts/zsh.sh").trim_end()
         );
+    }
+
+    #[test]
+    fn dependency_mapping_uses_the_container_root_for_urls_only() {
+        // A cached empty file lets the handler run without a network request.
+        let sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        for (root, expected) in [
+            (None, "file:///bindings"),
+            (Some("/platform/bindings/"), "file:///platform/bindings"),
+            (Some("/my bindings/#1"), "file:///my%20bindings/%231"),
+            (Some("/"), "file://"),
+        ] {
+            let tmpdir = tempfile::tempdir().unwrap();
+            let toml = tmpdir.path().join("buildpack.toml");
+            let binding = tmpdir.path().join("custom");
+            fs::create_dir_all(binding.join("binaries")).unwrap();
+            fs::write(binding.join("binaries/lib+1.tgz"), b"").unwrap();
+            fs::write(
+                &toml,
+                format!(
+                    r#"[[metadata.dependencies]]
+uri = "https://example.invalid/lib+1.tgz"
+sha256 = "{sha}""#
+                ),
+            )
+            .unwrap();
+
+            let mut argv = vec!["bt", "dm", "-n", "custom", "-t", toml.to_str().unwrap()];
+            if let Some(root) = root {
+                argv.extend(["--container-binding-root", root]);
+            }
+            let args = args::Parser::new().try_parse_args(argv).unwrap();
+            temp_env::with_var("SERVICE_BINDING_ROOT", Some(tmpdir.path()), || {
+                DependencyMappingCommandHandler {}
+                    .handle(args.subcommand_matches("dependency-mapping"))
+                    .unwrap();
+            });
+            assert_eq!(
+                fs::read_to_string(binding.join(sha)).unwrap(),
+                format!("{expected}/custom/binaries/lib+1.tgz")
+            );
+        }
+    }
+
+    #[test]
+    fn dependency_mapping_rejects_invalid_container_roots() {
+        for root in [
+            "",
+            "relative",
+            "C:\\bindings",
+            "file:///bindings",
+            "/a/../b",
+        ] {
+            let result = args::Parser::new().try_parse_args([
+                "bt",
+                "dm",
+                "-t",
+                "buildpack.toml",
+                "--container-binding-root",
+                root,
+            ]);
+            assert!(result.is_err(), "unexpectedly accepted {root:?}");
+        }
     }
 
     #[test]
